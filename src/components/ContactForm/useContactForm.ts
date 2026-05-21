@@ -1,12 +1,13 @@
 import React, { useRef, useState } from 'react';
-import ReCAPTCHA from 'react-google-recaptcha';
+import HCaptcha from '@hcaptcha/react-hcaptcha';
 import { FormErrors, FormFields, validate } from './validate';
 
 const initialFields: FormFields = {
   name: '',
   email: '',
-  phone: '',
+  subject: '',
   message: '',
+  privacyPolicy: false,
 };
 
 export interface UseContactFormReturn {
@@ -14,13 +15,13 @@ export interface UseContactFormReturn {
   errors: FormErrors;
   isSubmitting: boolean;
   submitStatus: 'idle' | 'success' | 'error';
-  recaptchaToken: string | null;
-  handleChange: (
-    field: keyof FormFields
-  ) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
-  handleRecaptchaChange: (token: string | null) => void;
+  hcaptchaToken: string | null;
+  hcaptchaRef: React.RefObject<HCaptcha>;
+  handleChange: (field: keyof FormFields) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => void;
+  handleCheckbox: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  handleHcaptchaVerify: (token: string) => void;
+  handleHcaptchaExpire: () => void;
   handleSubmit: (e: React.FormEvent) => Promise<void>;
-  recaptchaRef: React.RefObject<ReCAPTCHA>;
 }
 
 export function useContactForm(accessKey: string): UseContactFormReturn {
@@ -28,28 +29,33 @@ export function useContactForm(accessKey: string): UseContactFormReturn {
   const [errors, setErrors] = useState<FormErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const [recaptchaToken, setRecaptchaToken] = useState<string | null>(null);
+  const [hcaptchaToken, setHcaptchaToken] = useState<string | null>(null);
+  const hcaptchaRef = useRef<HCaptcha>(null);
 
-  const recaptchaRef = useRef<ReCAPTCHA>(null);
-
-  // Requirement 1.1–1.5: update the named field in state
   const handleChange =
     (field: keyof FormFields) =>
-    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
       setFields((prev) => ({ ...prev, [field]: e.target.value }));
     };
 
-  // Requirement 3.1: store the reCAPTCHA token
-  const handleRecaptchaChange = (token: string | null) => {
-    setRecaptchaToken(token);
+  const handleCheckbox = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFields((prev) => ({ ...prev, privacyPolicy: e.target.checked }));
   };
 
-  // Requirements 3.2, 3.3, 4.1, 4.2, 4.3, 5.1, 5.2, 5.3, 6.1, 6.2, 6.3
+  const handleHcaptchaVerify = (token: string) => {
+    setHcaptchaToken(token);
+    // Clear captcha error if it was set
+    setErrors((prev) => ({ ...prev, hcaptcha: undefined }));
+  };
+
+  const handleHcaptchaExpire = () => {
+    setHcaptchaToken(null);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Run validation; abort if there are errors
-    const validationErrors = validate(fields, recaptchaToken);
+    const validationErrors = validate(fields, hcaptchaToken);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
@@ -66,28 +72,28 @@ export function useContactForm(accessKey: string): UseContactFormReturn {
           access_key: accessKey,
           name: fields.name,
           email: fields.email,
-          phone: fields.phone,
-          message: fields.message,
+          // Email subject line
+          subject: `[Contact Form] ${fields.subject}`,
+          // Include category in body so it appears in the email
+          message: `Category: ${fields.subject}\n\n${fields.message}`,
+          // hCaptcha token — supported on Web3Forms free plan
+          'h-captcha-response': hcaptchaToken,
         }),
       });
 
       const data = await response.json();
 
       if (data.success === true) {
-        // Requirements 5.1, 5.2, 5.3
         setSubmitStatus('success');
-        setIsSubmitting(false);
         setFields(initialFields);
-        setRecaptchaToken(null);
-        recaptchaRef.current?.reset();
+        setHcaptchaToken(null);
+        hcaptchaRef.current?.resetCaptcha();
       } else {
-        // Requirement 6.1: API returned success: false
         setSubmitStatus('error');
-        setIsSubmitting(false);
       }
     } catch {
-      // Requirements 6.2, 6.3: network error
       setSubmitStatus('error');
+    } finally {
       setIsSubmitting(false);
     }
   };
@@ -97,10 +103,12 @@ export function useContactForm(accessKey: string): UseContactFormReturn {
     errors,
     isSubmitting,
     submitStatus,
-    recaptchaToken,
+    hcaptchaToken,
+    hcaptchaRef,
     handleChange,
-    handleRecaptchaChange,
+    handleCheckbox,
+    handleHcaptchaVerify,
+    handleHcaptchaExpire,
     handleSubmit,
-    recaptchaRef,
   };
 }
